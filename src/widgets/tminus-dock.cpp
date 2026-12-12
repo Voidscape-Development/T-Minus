@@ -596,31 +596,6 @@ void TMinusDock::ReloadForCurrentCollection()
 	RefreshListState();
 }
 
-void TMinusDock::HandleCollectionRenamed()
-{
-	const QString oldName = m_currentCollection;
-	m_currentCollection = CurrentCollectionName();
-	if (oldName == m_currentCollection)
-		return;
-
-	// Drop the section stored under the old name, then re-save the
-	// in-memory timers under the new one.
-	obs_data_t *root = ReadConfigRoot();
-	if (root) {
-		obs_data_t *collections = obs_data_get_obj(root, "collections");
-		if (collections) {
-			obs_data_erase(collections, oldName.toUtf8().constData());
-			obs_data_set_obj(root, "collections", collections);
-			obs_data_release(collections);
-			WriteConfigRoot(root);
-		}
-		obs_data_release(root);
-	}
-
-	SaveSettings();
-	RefreshListState();
-}
-
 void TMinusDock::PruneDeletedCollections()
 {
 	obs_data_t *root = ReadConfigRoot();
@@ -731,8 +706,9 @@ void TMinusDock::OBSFrontendEventHandler(enum obs_frontend_event event, void *da
 		break;
 
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
-		// Duplicating is the only switch without CHANGING first: the copy
-		// keeps the current timers, saved under the new name.
+		// Duplicating and renaming switch without CHANGING first (and the
+		// rename's LIST_CHANGED already pruned the old name): keep the
+		// current timers and save them under the new name.
 		if (dock->m_finishedLoading && dock->m_collectionChanging) {
 			dock->ReloadForCurrentCollection();
 		} else if (dock->m_finishedLoading) {
@@ -740,11 +716,6 @@ void TMinusDock::OBSFrontendEventHandler(enum obs_frontend_event event, void *da
 			dock->SaveSettings();
 		}
 		dock->m_collectionChanging = false;
-		break;
-
-	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_RENAMED:
-		if (dock->m_finishedLoading)
-			dock->HandleCollectionRenamed();
 		break;
 
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_LIST_CHANGED:

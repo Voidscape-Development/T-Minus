@@ -55,7 +55,6 @@ private:
 	void SaveSettings();
 	void LoadSavedSettings();
 	void ReloadForCurrentCollection();
-	void HandleCollectionRenamed();
 	void PruneDeletedCollections();
 	void ClearTimers();
 	void LoadTimersFromSection(obs_data_t *section);

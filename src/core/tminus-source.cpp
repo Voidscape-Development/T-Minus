@@ -1,5 +1,6 @@
 #include "tminus-source.hpp"
 #include "../widgets/tminus-dock.hpp"
+#include "../plugin-support.h"
 
 #include <obs-module.h>
 #include <graphics/vec2.h>
@@ -355,9 +356,16 @@ void Update(void *data, obs_data_t *settings)
 
 void *Create(obs_data_t *settings, obs_source_t *self)
 {
+	// The text plugin can be disabled; OBS crashes creating a source of a missing type
+	const char *textId = obs_get_latest_input_type_id(kTextSourceId);
+	if (!textId) {
+		obs_log(LOG_WARNING, "T-Minus Timer source needs the %s source, which is not loaded", kTextSourceId);
+		return nullptr;
+	}
+
 	auto *s = new TMinusSource();
 	s->self = self;
-	s->text = obs_source_create_private(obs_get_latest_input_type_id(kTextSourceId), "T-Minus text", nullptr);
+	s->text = obs_source_create_private(textId, "T-Minus text", nullptr);
 
 	char *path = obs_module_file("effects/tminus.effect");
 	obs_enter_graphics();
