@@ -1,5 +1,5 @@
 #include "tminus-source.hpp"
-#include "../widgets/tminus-dock.hpp"
+#include "../plugin-support.h"
 
 #include <obs-module.h>
 #include <graphics/vec2.h>
@@ -13,6 +13,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <vector>
 
 // A source that shows a timer. A private text source draws the letters; they
 // are captured into a texture and drawn again through tminus.effect, which
@@ -86,6 +87,9 @@ struct Layout {
 std::mutex g_mutex;
 std::set<TMinusSource *> g_sources;
 std::map<std::string, TimerSnapshot> g_snapshots;
+// The dock's timers as id and label, for the timer list in Properties, which
+// obs-websocket can call off the UI thread
+std::vector<std::pair<std::string, std::string>> g_timers;
 
 vec4 Color(obs_data_t *settings, const char *key)
 {
@@ -137,6 +141,15 @@ void Apply(TMinusSource *s, const TimerSnapshot &snap)
 	obs_data_set_string(settings, "text", text.c_str());
 	obs_source_update(s->text, settings);
 	obs_data_release(settings);
+}
+
+// Shows the timer's last snapshot, or a placeholder; called with g_mutex held
+void ApplyCurrent(TMinusSource *s)
+{
+	auto it = g_snapshots.find(s->timerId);
+	TimerSnapshot placeholder;
+	placeholder.text = s->timerId.empty() ? QStringLiteral("Pick a timer") : QStringLiteral("--:--");
+	Apply(s, it != g_snapshots.end() ? it->second : placeholder);
 }
 
 Layout GetLayout(const TMinusSource *s)
@@ -347,17 +360,21 @@ void Update(void *data, obs_data_t *settings)
 
 	// Re-apply whatever the timer shows now
 	s->shownText.clear();
-	auto it = g_snapshots.find(s->timerId);
-	TimerSnapshot placeholder;
-	placeholder.text = s->timerId.empty() ? QStringLiteral("Pick a timer") : QStringLiteral("--:--");
-	Apply(s, it != g_snapshots.end() ? it->second : placeholder);
+	ApplyCurrent(s);
 }
 
 void *Create(obs_data_t *settings, obs_source_t *self)
 {
+	// The text plugin can be disabled; OBS crashes creating a source of a missing type
+	const char *textId = obs_get_latest_input_type_id(kTextSourceId);
+	if (!textId) {
+		obs_log(LOG_WARNING, "T-Minus Timer source needs the %s source, which is not loaded", kTextSourceId);
+		return nullptr;
+	}
+
 	auto *s = new TMinusSource();
 	s->self = self;
-	s->text = obs_source_create_private(obs_get_latest_input_type_id(kTextSourceId), "T-Minus text", nullptr);
+	s->text = obs_source_create_private(textId, "T-Minus text", nullptr);
 
 	char *path = obs_module_file("effects/tminus.effect");
 	obs_enter_graphics();
@@ -480,10 +497,10 @@ obs_properties_t *Properties(void *)
 	obs_properties_t *text = Group(props, "group_text", "Text");
 	obs_property_t *timer =
 		obs_properties_add_list(text, "timer", "Timer", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-	if (TMinusDock *dock = TMinusDock::instance()) {
-		for (TimerWidget *t : dock->timers())
-			obs_property_list_add_string(timer, t->DisplayLabel().toUtf8().constData(),
-						     t->timerId().toUtf8().constData());
+	{
+		std::lock_guard<std::mutex> lock(g_mutex);
+		for (const auto &[id, label] : g_timers)
+			obs_property_list_add_string(timer, label.c_str(), id.c_str());
 	}
 	obs_property_set_long_description(timer, "Shows the timer's text, including its format string and "
 						 "finished text.");
@@ -586,4 +603,18 @@ void PublishTimerSnapshot(const QString &timerId, const TimerSnapshot &snapshot)
 		if (s->timerId == id)
 			Apply(s, snapshot);
 	}
+}
+
+void PublishTimerList(const std::vector<std::pair<std::string, std::string>> &timers)
+{
+	std::lock_guard<std::mutex> lock(g_mutex);
+	g_timers = timers;
+	// Forget removed timers, so sources linked to one stop showing its last text
+	for (auto it = g_snapshots.begin(); it != g_snapshots.end();) {
+		const bool kept =
+			std::any_of(timers.begin(), timers.end(), [&](const auto &t) { return t.first == it->first; });
+		it = kept ? std::next(it) : g_snapshots.erase(it);
+	}
+	for (TMinusSource *s : g_sources)
+		ApplyCurrent(s);
 }

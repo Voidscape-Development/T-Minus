@@ -2,6 +2,7 @@
 #include "drag-reorder.hpp"
 #include "button-style.hpp"
 #include "../core/action-executor.hpp"
+#include "../core/tminus-source.hpp"
 #include "../core/websocket-api.hpp"
 #include "../utils/obs-utils.hpp"
 #include "../plugin-support.h"
@@ -230,7 +231,10 @@ TimerWidget *TMinusDock::AddTimer(obs_data_t *savedData, int index)
 	connect(timer, &TimerWidget::removeRequested, this, &TMinusDock::RemoveTimer);
 	connect(timer, &TimerWidget::duplicateRequested, this, &TMinusDock::DuplicateTimer);
 	connect(timer, &TimerWidget::moveRequested, this, &TMinusDock::MoveTimer);
-	connect(timer, &TimerWidget::settingsChanged, this, [this]() { SaveSettings(); });
+	connect(timer, &TimerWidget::settingsChanged, this, [this]() {
+		SaveSettings();
+		RefreshListState(); // the label may have changed
+	});
 	connect(timer, &TimerWidget::stateChanged, this, &TMinusDock::UpdateRunningCount);
 
 	if (index < 0 || index > m_timers.size())
@@ -326,6 +330,11 @@ void TMinusDock::RefreshListState()
 	m_stack->setCurrentWidget(m_timers.isEmpty() ? m_emptyState : static_cast<QWidget *>(m_scrollArea));
 	m_startAllBtn->setEnabled(!m_timers.isEmpty());
 	m_pauseAllBtn->setEnabled(!m_timers.isEmpty());
+
+	std::vector<std::pair<std::string, std::string>> list;
+	for (auto *timer : m_timers)
+		list.emplace_back(timer->timerId().toStdString(), timer->DisplayLabel().toStdString());
+	PublishTimerList(list);
 
 	UpdateRunningCount();
 }
@@ -596,31 +605,6 @@ void TMinusDock::ReloadForCurrentCollection()
 	RefreshListState();
 }
 
-void TMinusDock::HandleCollectionRenamed()
-{
-	const QString oldName = m_currentCollection;
-	m_currentCollection = CurrentCollectionName();
-	if (oldName == m_currentCollection)
-		return;
-
-	// Drop the section stored under the old name, then re-save the
-	// in-memory timers under the new one.
-	obs_data_t *root = ReadConfigRoot();
-	if (root) {
-		obs_data_t *collections = obs_data_get_obj(root, "collections");
-		if (collections) {
-			obs_data_erase(collections, oldName.toUtf8().constData());
-			obs_data_set_obj(root, "collections", collections);
-			obs_data_release(collections);
-			WriteConfigRoot(root);
-		}
-		obs_data_release(root);
-	}
-
-	SaveSettings();
-	RefreshListState();
-}
-
 void TMinusDock::PruneDeletedCollections()
 {
 	obs_data_t *root = ReadConfigRoot();
@@ -639,8 +623,7 @@ void TMinusDock::PruneDeletedCollections()
 	// offer (e.g. still starting up); pruning against it would treat every
 	// stored section as stale and delete all saved timers.
 	if (!names || !*names) {
-		if (names)
-			bfree(names);
+		bfree(names);
 		obs_data_release(collections);
 		obs_data_release(root);
 		return;
@@ -660,8 +643,7 @@ void TMinusDock::PruneDeletedCollections()
 			stale.append(QString::fromUtf8(key));
 	}
 
-	for (char **name = names; *name; name++)
-		bfree(*name);
+	// The list and its strings are one allocation
 	bfree(names);
 
 	if (!stale.isEmpty()) {
@@ -723,6 +705,8 @@ void TMinusDock::OBSFrontendEventHandler(enum obs_frontend_event event, void *da
 	// start) and prune/save against half-initialized frontend state, so
 	// collection events are ignored until the first full load completed.
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
+		dock->m_collectionChanging = true;
+		[[fallthrough]];
 	case OBS_FRONTEND_EVENT_PROFILE_CHANGING:
 		// Persist timers and current hotkey bindings before OBS tears
 		// down and reloads state for the new collection/profile.
@@ -731,13 +715,16 @@ void TMinusDock::OBSFrontendEventHandler(enum obs_frontend_event event, void *da
 		break;
 
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
-		if (dock->m_finishedLoading)
+		// Duplicating and renaming switch without CHANGING first (and the
+		// rename's LIST_CHANGED already pruned the old name): keep the
+		// current timers and save them under the new name.
+		if (dock->m_finishedLoading && dock->m_collectionChanging) {
 			dock->ReloadForCurrentCollection();
-		break;
-
-	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_RENAMED:
-		if (dock->m_finishedLoading)
-			dock->HandleCollectionRenamed();
+		} else if (dock->m_finishedLoading) {
+			dock->m_currentCollection = CurrentCollectionName();
+			dock->SaveSettings();
+		}
+		dock->m_collectionChanging = false;
 		break;
 
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_LIST_CHANGED:

@@ -55,7 +55,6 @@ private:
 	void SaveSettings();
 	void LoadSavedSettings();
 	void ReloadForCurrentCollection();
-	void HandleCollectionRenamed();
 	void PruneDeletedCollections();
 	void ClearTimers();
 	void LoadTimersFromSection(obs_data_t *section);
@@ -88,6 +87,7 @@ private:
 	bool m_exitSaveDone = false;
 	bool m_loading = false;
 	bool m_finishedLoading = false;
+	bool m_collectionChanging = false;
 	bool m_compact = false;
 	QString m_currentCollection;
 
