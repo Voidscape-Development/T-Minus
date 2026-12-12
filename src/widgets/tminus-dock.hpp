@@ -88,6 +88,7 @@ private:
 	bool m_exitSaveDone = false;
 	bool m_loading = false;
 	bool m_finishedLoading = false;
+	bool m_collectionChanging = false;
 	bool m_compact = false;
 	QString m_currentCollection;
 

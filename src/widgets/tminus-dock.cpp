@@ -639,8 +639,7 @@ void TMinusDock::PruneDeletedCollections()
 	// offer (e.g. still starting up); pruning against it would treat every
 	// stored section as stale and delete all saved timers.
 	if (!names || !*names) {
-		if (names)
-			bfree(names);
+		bfree(names);
 		obs_data_release(collections);
 		obs_data_release(root);
 		return;
@@ -660,8 +659,7 @@ void TMinusDock::PruneDeletedCollections()
 			stale.append(QString::fromUtf8(key));
 	}
 
-	for (char **name = names; *name; name++)
-		bfree(*name);
+	// The list and its strings are one allocation
 	bfree(names);
 
 	if (!stale.isEmpty()) {
@@ -723,6 +721,8 @@ void TMinusDock::OBSFrontendEventHandler(enum obs_frontend_event event, void *da
 	// start) and prune/save against half-initialized frontend state, so
 	// collection events are ignored until the first full load completed.
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
+		dock->m_collectionChanging = true;
+		[[fallthrough]];
 	case OBS_FRONTEND_EVENT_PROFILE_CHANGING:
 		// Persist timers and current hotkey bindings before OBS tears
 		// down and reloads state for the new collection/profile.
@@ -731,8 +731,15 @@ void TMinusDock::OBSFrontendEventHandler(enum obs_frontend_event event, void *da
 		break;
 
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
-		if (dock->m_finishedLoading)
+		// Duplicating is the only switch without CHANGING first: the copy
+		// keeps the current timers, saved under the new name.
+		if (dock->m_finishedLoading && dock->m_collectionChanging) {
 			dock->ReloadForCurrentCollection();
+		} else if (dock->m_finishedLoading) {
+			dock->m_currentCollection = CurrentCollectionName();
+			dock->SaveSettings();
+		}
+		dock->m_collectionChanging = false;
 		break;
 
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_RENAMED:
