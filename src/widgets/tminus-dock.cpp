@@ -2,6 +2,7 @@
 #include "drag-reorder.hpp"
 #include "button-style.hpp"
 #include "../core/action-executor.hpp"
+#include "../core/tminus-source.hpp"
 #include "../core/websocket-api.hpp"
 #include "../utils/obs-utils.hpp"
 #include "../plugin-support.h"
@@ -230,7 +231,10 @@ TimerWidget *TMinusDock::AddTimer(obs_data_t *savedData, int index)
 	connect(timer, &TimerWidget::removeRequested, this, &TMinusDock::RemoveTimer);
 	connect(timer, &TimerWidget::duplicateRequested, this, &TMinusDock::DuplicateTimer);
 	connect(timer, &TimerWidget::moveRequested, this, &TMinusDock::MoveTimer);
-	connect(timer, &TimerWidget::settingsChanged, this, [this]() { SaveSettings(); });
+	connect(timer, &TimerWidget::settingsChanged, this, [this]() {
+		SaveSettings();
+		RefreshListState(); // the label may have changed
+	});
 	connect(timer, &TimerWidget::stateChanged, this, &TMinusDock::UpdateRunningCount);
 
 	if (index < 0 || index > m_timers.size())
@@ -326,6 +330,11 @@ void TMinusDock::RefreshListState()
 	m_stack->setCurrentWidget(m_timers.isEmpty() ? m_emptyState : static_cast<QWidget *>(m_scrollArea));
 	m_startAllBtn->setEnabled(!m_timers.isEmpty());
 	m_pauseAllBtn->setEnabled(!m_timers.isEmpty());
+
+	std::vector<std::pair<std::string, std::string>> list;
+	for (auto *timer : m_timers)
+		list.emplace_back(timer->timerId().toStdString(), timer->DisplayLabel().toStdString());
+	PublishTimerList(list);
 
 	UpdateRunningCount();
 }

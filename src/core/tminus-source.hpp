@@ -2,6 +2,10 @@
 
 #include <QString>
 
+#include <string>
+#include <utility>
+#include <vector>
+
 // What a timer currently shows, pushed to every T-Minus source linked to it
 struct TimerSnapshot {
 	QString text;
@@ -13,3 +17,5 @@ struct TimerSnapshot {
 
 void RegisterTMinusSource();
 void PublishTimerSnapshot(const QString &timerId, const TimerSnapshot &snapshot);
+// The dock's timers in order, as id and label
+void PublishTimerList(const std::vector<std::pair<std::string, std::string>> &timers);
